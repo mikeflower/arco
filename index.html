@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Tiro con l'arco AR</title>
+<meta name="claude:search" content="Gioco di tiro con l'arco in realtà aumentata per cellulare, in italiano. Il bersaglio compare nella stanza attraverso la fotocamera e si mira muovendo il telefono; si tiene premuto per tendere l'arco e si rilascia per tirare. Cinque volée da tre frecce con distanza, vento e bersaglio mobile. Senza sensori si gioca trascinando il dito. Archery AR game.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--ink:#0b2a4a;--blue:#0a6fb8;--red:#e3172b;--gold:#ffd400;--top:env(safe-area-inset-top,0px);--bot:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+body{background:#4fb0e6;color:#fff;font:500 16px/1.45 Barlow,system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+[hidden]{display:none!important}
+h1,h2,.num{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:800;line-height:1;margin:0}
+#cam,#view{position:absolute;inset:0;width:100%;height:100%}
+#cam{object-fit:cover;background:#111}
+#view{touch-action:none}
+#sight{position:absolute;left:50%;top:50%;width:120px;height:120px;margin:-60px;pointer-events:none;overflow:visible}
+#hud{position:absolute;inset:0;pointer-events:none}
+.plate{position:absolute;background:rgba(11,42,74,.82);border-radius:12px;padding:8px 14px}
+#pts{left:max(12px,env(safe-area-inset-left,0px));top:calc(12px + var(--top))}
+#pts .num{font-size:40px}
+#wind{left:max(12px,env(safe-area-inset-left,0px));top:calc(106px + var(--top));display:flex;gap:8px;align-items:center}
+#wind svg{width:26px;height:26px;transition:transform .4s}
+#scope{position:absolute;right:max(12px,env(safe-area-inset-right,0px));top:calc(12px + var(--top));width:112px;height:112px;filter:none}
+#pop{position:absolute;left:0;right:0;top:25%;text-align:center;font-size:104px;opacity:0;text-shadow:0 4px 0 rgba(11,42,74,.75);transition:opacity .25s}
+#pop.on{opacity:1}
+#msg{position:absolute;left:16px;right:16px;bottom:calc(92px + var(--bot));text-align:center}
+#msg span{display:inline-block;background:rgba(11,42,74,.86);border-radius:12px;padding:10px 16px;font-weight:600;max-width:34em}
+#msg span:empty{display:none}
+#edge{position:absolute;width:64px;height:64px;margin:-32px;left:50%;top:50%}
+#low{position:absolute;left:16px;right:16px;bottom:calc(20px + var(--bot));display:flex;justify-content:space-between;align-items:center;gap:12px}
+#quiver{display:flex;gap:6px}
+#quiver i{width:10px;height:42px;border-radius:5px 5px 2px 2px;background:linear-gradient(var(--red) 0 34%,#f3dcb0 34%)}
+#quiver i.used{opacity:.25}
+button{font:600 17px/1.2 Barlow,system-ui,sans-serif;min-height:48px;padding:12px 20px;border:0;border-radius:12px;background:rgba(11,42,74,.86);color:#fff;cursor:pointer;pointer-events:auto;touch-action:manipulation}
+button.go{background:var(--red);font-size:20px;min-height:60px}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+.panel{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;pointer-events:none;padding:calc(24px + var(--top)) max(20px,env(safe-area-inset-right,0px)) calc(24px + var(--bot)) max(20px,env(safe-area-inset-left,0px))}
+#home{justify-content:space-between;text-align:center}
+#home h1{font-size:clamp(48px,15vw,84px);line-height:.88;color:var(--ink)}
+.box{width:100%;max-width:420px;display:grid;gap:10px}
+.box p{margin:0;background:rgba(11,42,74,.86);border-radius:12px;padding:12px 16px;font-size:16px;text-align:left}
+#end{background:var(--blue);justify-content:safe center;gap:18px;overflow-y:auto;pointer-events:auto;text-align:center}
+#end h2{font-size:44px}
+#end .num.big{font-size:88px;color:var(--gold)}
+#card{width:min(74vw,38vh,320px)}
+#rows{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;width:100%;max-width:420px}
+#rows div{background:rgba(11,42,74,.5);border-radius:10px;padding:8px 2px;font-size:14px}
+#rows b{display:block;font:800 30px/1 "Barlow Condensed","Arial Narrow",sans-serif}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay hidden></video>
+<canvas id="view" aria-label="Campo di tiro"></canvas>
+
+<svg id="sight" viewBox="-60 -60 120 120" hidden>
+  <circle id="ringBack" r="40" fill="none" stroke="#0b2a4a" stroke-opacity=".6" stroke-width="6"/>
+  <circle id="ring" r="40" fill="none" stroke="#fff" stroke-width="3"/>
+  <circle r="3.5" fill="#e3172b" stroke="#fff" stroke-width="1.5"/>
+</svg>
+
+<div id="hud" hidden>
+  <div class="plate" id="pts"><div class="num" id="score">0</div><div id="round">Volée 1 di 5</div></div>
+  <div class="plate" id="wind"><svg viewBox="-13 -13 26 26"><path d="M-11-3H2V-9L12 0 2 9V3H-11Z" fill="#ffd400"/></svg><span id="windTxt"></span></div>
+  <svg id="scope" viewBox="-70 -70 140 140" role="img" aria-label="Colpi sul bersaglio"></svg>
+  <div class="num" id="pop"></div>
+  <svg id="edge" viewBox="-32 -32 64 64" hidden><circle r="30" fill="#e3172b"/><path d="M-12-14 14 0-12 14-5 0Z" fill="#fff"/></svg>
+  <div id="msg" role="status"><span></span></div>
+  <div id="low"><div id="quiver"></div><div style="display:flex;gap:8px"><button id="recenter">Ricentra</button><button id="quit">Esci</button></div></div>
+</div>
+
+<section class="panel" id="home">
+  <h1>Tiro con<br>l'arco</h1>
+  <div class="box">
+    <p id="info">Il bersaglio appare davanti a te, nel tuo ambiente. Mira muovendo il telefono, tieni premuto per tendere l'arco, rilascia per tirare.</p>
+    <button class="go" id="start">Gioca in realtà aumentata</button>
+    <button id="startDrag">Gioca col dito, senza fotocamera</button>
+  </div>
+</section>
+
+<section class="panel" id="place" hidden style="justify-content:flex-end">
+  <div class="box">
+    <p>Tieni il telefono dritto davanti a te e scegli dove mettere il bersaglio. Serve spazio per girarti sul posto.</p>
+    <button class="go" id="put">Metti qui il bersaglio</button>
+  </div>
+</section>
+
+<section class="panel" id="end" hidden>
+  <h2 id="grade"></h2>
+  <div><div class="num big" id="total"></div><div id="best"></div></div>
+  <svg id="card" viewBox="-70 -70 140 140" role="img" aria-label="Tutti i colpi della partita"></svg>
+  <div id="rows"></div>
+  <div class="box"><button class="go" id="again">Rigioca</button><button id="toHome">Torna all'inizio</button></div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+if (!window.THREE) { $('info').textContent = 'Impossibile caricare la grafica 3D. Controlla la connessione e ricarica la pagina.'; throw new Error('three.js missing'); }
+
+/* ---------- Regole del gioco: qui si regola la difficoltà ---------- */
+const ROUNDS = [            // distanza (m), direzione (gradi, + = destra), vento (m/s), bersaglio mobile
+  { d: 6,  turn: 0,   wind: 0 },
+  { d: 9,  turn: 35,  wind: 1 },
+  { d: 12, turn: -30, wind: 2 },
+  { d: 15, turn: 45,  wind: 3 },
+  { d: 10, turn: 0,   wind: 1.5, moving: true },
+];
+const ARROWS = 3, SPEED = 38, G = 9.81, EYE = 1.5, CENTER = 1.3;
+const FACE = 0.61, BUTT = 0.68, DRAW_TIME = 0.9, MIN_DRAW = 0.25;
+const CAMERA_FOV = 66;      // campo visivo del lato lungo della fotocamera posteriore
+const COLORS = ['#fff','#fff','#1b1b1b','#1b1b1b','#1ba3e0','#1ba3e0','#e3172b','#e3172b','#ffd400','#ffd400'];
+
+/* ---------- Scena ---------- */
+const V3 = THREE.Vector3, rad = Math.PI / 180;
+const renderer = new THREE.WebGLRenderer({ canvas: $('view'), alpha: true, antialias: true });
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.autoClear = false;
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(60, 1, 0.05, 200);
+const bowScene = new THREE.Scene(), bowCam = new THREE.PerspectiveCamera(60, 1, 0.02, 10);
+for (const s of [scene, bowScene]) {
+  s.add(new THREE.HemisphereLight(0xffffff, 0x8a7a60, 0.75));
+  const sun = new THREE.DirectionalLight(0xfff2d8, 0.65); sun.position.set(-3, 6, 4); s.add(sun);
+}
+const mat = (color, more) => new THREE.MeshStandardMaterial({ color, roughness: 0.75, ...more });
+function texture(w, h, paint) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8; return t;
+}
+
+// Panorama dipinto, usato quando non c'è la fotocamera
+const world = new THREE.Mesh(new THREE.SphereGeometry(90, 48, 32), new THREE.MeshBasicMaterial({ side: THREE.BackSide, map: texture(2048, 1024, (g, w, h) => {
+  const fill = (a, b, y0, y1) => { const q = g.createLinearGradient(0, y0, 0, y1); q.addColorStop(0, a); q.addColorStop(1, b); g.fillStyle = q; };
+  fill('#2f93d8', '#d8f1fa', 0, h * .5); g.fillRect(0, 0, w, h);
+  g.fillStyle = 'rgba(255,255,255,.85)';
+  for (let i = 0; i < 9; i++) { const x = 90 + i * 226, y = 330 + (i * 53) % 90; for (const [dx, dy, r] of [[-34, 4, 17], [-10, -8, 25], [20, -2, 21], [44, 6, 13]]) { g.beginPath(); g.ellipse(x + dx, y + dy, r * 1.4, r * .75, 0, 0, 7); g.fill(); } }
+  const hill = (base, amp, k, a, b) => { fill(a, b, h * base - amp, h * .56); g.beginPath(); g.moveTo(0, h); for (let x = 0; x <= w; x += 8) { const t = x / w * Math.PI * 2; g.lineTo(x, h * base - amp * (.5 + .3 * Math.sin(t * k) + .2 * Math.sin(t * (k * 2 + 1) + 1))); } g.lineTo(w, h); g.fill(); };
+  hill(.497, 60, 4, '#8fc3dd', '#b9dde6'); hill(.502, 36, 7, '#5fa79a', '#8cc49a');
+  for (let i = 0; i < 90; i++) { const x = i * 23 + (i * 37) % 17, r = 9 + (i * 29) % 11; g.fillStyle = i % 3 ? '#2f7a4c' : '#3c8f55'; g.beginPath(); g.ellipse(x, h * .507 - r * .7, r, r * 1.25, 0, 0, 7); g.fill(); }
+  fill('#8fce5c', '#3f8f3c', h * .505, h * .8); g.fillRect(0, h * .507, w, h);
+}) }));
+world.position.y = EYE; scene.add(world);
+
+// Bersaglio con cavalletto
+const target = new THREE.Group(); scene.add(target);
+const faceTex = texture(1024, 1024, (g, w) => {
+  for (let i = 0; i < 10; i++) { g.beginPath(); g.arc(w / 2, w / 2, w / 2 * (1 - i / 10), 0, 7); g.fillStyle = COLORS[i]; g.fill(); g.lineWidth = 3; g.strokeStyle = i === 2 || i === 3 ? '#fff' : '#1b1b1b'; g.stroke(); }
+  g.beginPath(); g.arc(w / 2, w / 2, 5, 0, 7); g.fillStyle = '#1b1b1b'; g.fill();
+});
+const strawTex = texture(256, 256, (g, w) => { g.fillStyle = '#d9b466'; g.fillRect(0, 0, w, w); for (let i = 0; i < 26; i++) { g.strokeStyle = i % 2 ? '#b98f42' : '#ecd08c'; g.lineWidth = 3; g.beginPath(); g.arc(w / 2, w / 2, i * 5 + 2, 0, 7); g.stroke(); } });
+const straw = new THREE.MeshStandardMaterial({ map: strawTex, roughness: 1 });
+const butt = new THREE.Mesh(new THREE.CylinderGeometry(BUTT, BUTT, 0.16, 48), [mat(0xc69a4c), straw, straw]);
+butt.rotation.x = Math.PI / 2; butt.position.set(0, CENTER, -0.085); target.add(butt);
+const face = new THREE.Mesh(new THREE.CircleGeometry(FACE, 64), new THREE.MeshStandardMaterial({ map: faceTex, roughness: .9 }));
+face.position.set(0, CENTER, 0.002); target.add(face);
+const wood = mat(0x8a5a2e);
+function rod(mesh, a, b) { mesh.position.copy(a).add(b).multiplyScalar(.5); mesh.scale.y = a.distanceTo(b); mesh.quaternion.setFromUnitVectors(new V3(0, 1, 0), b.clone().sub(a).normalize()); return mesh; }
+const bar = (a, b, r, m) => rod(new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 10), m), a, b);
+target.add(bar(new V3(-.62, 0, .02), new V3(-.12, 2.15, -.2), .035, wood), bar(new V3(.62, 0, .02), new V3(.12, 2.15, -.2), .035, wood),
+  bar(new V3(0, 0, -1), new V3(0, 2.15, -.22), .035, wood), bar(new V3(-.52, .55, -.03), new V3(.52, .55, -.03), .035, wood));
+const flag = new THREE.Mesh(new THREE.PlaneGeometry(.42, .2, 10, 1), mat(0xe3172b, { side: THREE.DoubleSide }));
+flag.geometry.translate(.21, 0, 0); flag.position.set(0, 2.42, -.2);
+target.add(bar(new V3(0, 2.1, -.2), new V3(0, 2.55, -.2), .012, wood), flag);
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, map: texture(256, 256, (g, w) => { const q = g.createRadialGradient(w / 2, w / 2, 8, w / 2, w / 2, w / 2); q.addColorStop(0, 'rgba(0,0,0,.55)'); q.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = q; g.fillRect(0, 0, w, w); }) }));
+shadow.rotation.x = -Math.PI / 2; shadow.position.set(.15, .01, -.4); target.add(shadow);
+
+// Freccia: origine sulla punta, direzione -z
+const shaftM = mat(0xf0d9ae), steel = mat(0x8894a0, { metalness: .6, roughness: .35 });
+const nockM = new THREE.MeshBasicMaterial({ color: 0x18d06b });
+const vaneA = mat(0xe3172b, { side: THREE.DoubleSide }), vaneB = mat(0xffd400, { side: THREE.DoubleSide });
+const vaneG = new THREE.BufferGeometry();
+vaneG.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, .55, 0, .055, .65, 0, .055, .71, 0, 0, .55, 0, .055, .71, 0, 0, .72], 3)); vaneG.computeVertexNormals();
+function makeArrow() {
+  const a = new THREE.Group();
+  const s = new THREE.Mesh(new THREE.CylinderGeometry(.008, .008, .7, 8), shaftM); s.rotation.x = Math.PI / 2; s.position.z = .4;
+  const p = new THREE.Mesh(new THREE.ConeGeometry(.011, .06, 8), steel); p.rotation.x = -Math.PI / 2; p.position.z = .03;
+  const n = new THREE.Mesh(new THREE.SphereGeometry(.013, 10, 8), nockM); n.position.z = .75; // cocca verde, come i colpi nel riquadro
+  a.add(s, p, n);
+  for (let i = 0; i < 3; i++) { const v = new THREE.Mesh(vaneG, i ? vaneA : vaneB); v.rotation.z = i * 2.094; a.add(v); }
+  return a;
+}
+
+// Arco in prima persona
+const bow = new THREE.Group(); bow.position.set(.085, -.13, -.85); bow.rotation.z = -.2; bowScene.add(bow);
+const limbs = new THREE.Mesh(new THREE.BufferGeometry(), mat(0x9c3b1c, { roughness: .4 })); bow.add(limbs);
+const grip = new THREE.Mesh(new THREE.CylinderGeometry(.02, .02, .17, 12), mat(0x2a1a12)); grip.position.y = -.075; bow.add(grip);
+const stringM = mat(0xfdf6e0), str = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.CylinderGeometry(.0018, .0018, 1, 6), stringM); bow.add(m); return m; });
+const nocked = makeArrow(); nocked.scale.set(.6, .6, 1); bow.add(nocked);
+let bent = -1;
+function bendBow(p) {
+  if (Math.abs(p - bent) < .01) return; bent = p;
+  const side = s => [[.12, .005], [.32, .05 + .05 * p], [.52 - .03 * p, .15 + .1 * p], [.62 - .06 * p, .13 + .14 * p]].map(([y, z]) => new V3(0, y * s, z));
+  const up = side(1), dn = side(-1);
+  limbs.geometry.dispose();
+  limbs.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([...dn.slice().reverse(), new V3(0, 0, -.005), ...up]), 48, .0125, 8);
+  const nock = new V3(0, 0, .14 + .4 * p);
+  rod(str[0], up[3], nock); rod(str[1], dn[3], nock);
+  nocked.position.set(-.012, 0, nock.z - .73);
+}
+
+/* ---------- Stato ---------- */
+let mode = 'home';          // home | place | play | end
+let sensors = false, stream = null, baseTan = Math.tan(30 * rad), zoom = 1;
+let round = 0, shots = [], arrowsUsed = 0, wind = 0, theta = 0, slide = 0, clock = 0;
+let holding = false, power = 0, held = 0, flying = null, ready = false, timers = [];
+let raw = new THREE.Quaternion(), smooth = new THREE.Quaternion(), hasRaw = false, yawOff = 0;
+let dragYaw = 0, dragPitch = 0, turnTo = null, stuck = [];
+const aim = { x: 0, y: 0 };
+const later = (f, ms) => timers.push(setTimeout(f, ms));
+const say = t => { $('msg').firstElementChild.textContent = t; };
+const store = { get() { try { return +localStorage.getItem('arco-record') || 0; } catch { return 0; } }, set(v) { try { localStorage.setItem('arco-record', v); } catch {} } };
+
+/* ---------- Suoni ---------- */
+let ac;
+function audio() { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch {} }
+function tone(f0, f1, len, vol, type = 'triangle') { if (!ac) return; const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime; o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + len); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + len); o.connect(g).connect(ac.destination); o.start(); o.stop(t + len); }
+const buzz = p => { try { navigator.vibrate && navigator.vibrate(p); } catch {} };
+
+/* ---------- Sensori e fotocamera ---------- */
+const eul = new THREE.Euler(), qBack = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2), qs = new THREE.Quaternion(), UP = new V3(0, 1, 0), zAxis = new V3(0, 0, 1);
+function onOrient(e) {
+  if (e.beta == null || e.gamma == null) return;
+  const angle = (screen.orientation && screen.orientation.angle != null ? screen.orientation.angle : window.orientation || 0) * rad;
+  eul.set(e.beta * rad, (e.alpha || 0) * rad, -e.gamma * rad, 'YXZ');
+  raw.setFromEuler(eul).multiply(qBack).multiply(qs.setFromAxisAngle(zAxis, -angle));
+  if (!hasRaw) smooth.copy(raw);
+  hasRaw = true;
+}
+const yawOf = q => { const f = new V3(0, 0, -1).applyQuaternion(q); return Math.atan2(-f.x, -f.z); };
+let perms = null;
+if (window.claude && claude.use) claude.use('permissions').then(p => { perms = p; }).catch(() => {});
+
+async function startSensors() {
+  // Le due richieste partono insieme, dentro il tocco: iOS lo pretende. Se negate, semplicemente non arrivano eventi.
+  await Promise.all([window.DeviceMotionEvent, window.DeviceOrientationEvent].map(async E => { try { if (E && E.requestPermission) await E.requestPermission(); } catch {} }));
+  hasRaw = false;
+  addEventListener('deviceorientation', onOrient);
+  for (let i = 0; i < 25 && !hasRaw; i++) await new Promise(r => setTimeout(r, 100));
+  if (!hasRaw) removeEventListener('deviceorientation', onOrient);
+  return hasRaw;
+}
+async function startCamera() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    $('cam').srcObject = stream; $('cam').hidden = false; world.visible = false;
+    await $('cam').play().catch(() => {});
+    return true;
+  } catch { return false; }
+}
+function stopDevices() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; $('cam').srcObject = null; $('cam').hidden = true; world.visible = true;
+  removeEventListener('deviceorientation', onOrient); sensors = false;
+}
+$('cam').addEventListener('resize', resize); $('cam').addEventListener('loadedmetadata', resize);
+
+function resize() {
+  const w = innerWidth, h = innerHeight, v = $('cam');
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); renderer.setSize(w, h, false);
+  cam.aspect = bowCam.aspect = w / h; bowCam.updateProjectionMatrix();
+  if (stream && v.videoWidth) { // allinea il campo visivo 3D a quello della fotocamera
+    const s = Math.max(w / v.videoWidth, h / v.videoHeight), focal = Math.max(v.videoWidth, v.videoHeight) / 2 / Math.tan(CAMERA_FOV / 2 * rad);
+    baseTan = h / s / 2 / focal;
+  } else baseTan = Math.tan(30 * rad);
+}
+addEventListener('resize', resize); resize();
+
+/* ---------- Avvio ---------- */
+$('start').onclick = async () => {
+  audio(); $('start').disabled = true;
+  try {
+    if (perms) { // dentro claude.ai: chiede il consenso, poi la pagina si ricarica
+      try {
+        const st = await Promise.all(['camera', 'motion'].map(n => perms.state(n)));
+        if (st.includes('prompt')) { $('info').textContent = 'Consenti fotocamera e movimento. Se la pagina si ricarica, tocca di nuovo Gioca.'; await perms.request(['camera', 'motion']); }
+      } catch {}
+    }
+    sensors = await startSensors();
+    const video = await startCamera();
+    if (!sensors) {
+      stopDevices();
+      $('info').textContent = 'Qui i sensori di movimento non sono disponibili o non sono stati consentiti. Apri la pagina in Chrome o Safari sul telefono, non dentro un\'app, e dai il consenso. Oppure gioca col dito.';
+      return;
+    }
+    resize(); show('place'); placeAt(ROUNDS[0]);
+    if (!video) $('place').querySelector('p').textContent = 'Fotocamera non disponibile: giochi su un prato virtuale, sempre mirando col telefono. Tienilo dritto davanti a te.';
+  } finally { $('start').disabled = false; }
+};
+$('startDrag').onclick = () => { audio(); stopDevices(); resize(); dragYaw = dragPitch = 0; newGame(); };
+$('put').onclick = () => { audio(); yawOff = -yawOf(raw); newGame(); };
+$('again').onclick = () => { audio(); if (sensors) { show('place'); placeAt(ROUNDS[0]); } else { dragYaw = 0; newGame(); } };
+$('quit').onclick = $('toHome').onclick = goHome;
+$('recenter').onclick = () => { yawOff = theta - yawOf(raw); };
+
+function show(m) {
+  mode = m; timers.forEach(clearTimeout); timers = []; ready = holding = false; power = 0;
+  $('home').hidden = m !== 'home'; $('place').hidden = m !== 'place'; $('end').hidden = m !== 'end';
+  $('hud').hidden = m !== 'play'; $('sight').toggleAttribute('hidden', m !== 'play'); // gli SVG non hanno la proprietà hidden
+  $('recenter').hidden = !sensors;
+  if (flying) { scene.remove(flying.mesh); flying = null; }
+}
+function clearArrows() { stuck.forEach(a => a.parent && a.parent.remove(a)); stuck = []; }
+function placeAt(r) {
+  clearArrows(); theta = -r.turn * rad; slide = 0; setTarget(r.d);
+}
+let dist = 6;
+function setTarget(d) { dist = d; target.rotation.y = theta; target.position.set(-Math.sin(theta) * d + Math.cos(theta) * slide, 0, -Math.cos(theta) * d - Math.sin(theta) * slide); }
+function goHome() {
+  stopDevices(); resize(); show('home'); theta = 0; slide = 0; clearArrows(); setTarget(3.6);
+  for (const [x, y] of [[.05, .03], [-.2, .13], [.13, -.22]]) { const a = makeArrow(); a.position.set(x, CENTER + y, -.06); a.rotation.set(.06, x * .5, 0); target.add(a); stuck.push(a); }
+}
+function newGame() { show('play'); round = 0; shots = []; startRound(); }
+function startRound() {
+  const r = ROUNDS[round]; arrowsUsed = 0; placeAt(r); clock = 0;
+  wind = r.wind * (Math.random() < .5 ? -1 : 1); if (!sensors) turnTo = theta;
+  $('round').textContent = `Volée ${round + 1} di ${ROUNDS.length}, ${r.d} m`;
+  $('windTxt').textContent = wind ? `${Math.abs(wind).toLocaleString('it')} m/s` : 'Niente vento';
+  $('wind').firstElementChild.style.cssText = wind ? `transform:rotate(${wind < 0 ? 180 : 0}deg)` : 'display:none';
+  drawHud();
+  say(round === 0 ? (sensors ? 'Punta il bersaglio col telefono, tieni premuto, poi rilascia' : 'Tieni premuto e trascina per mirare, poi rilascia')
+    : r.moving ? 'Ultima volée: il bersaglio si muove!' : round === 1 ? 'Il vento sposta la freccia: mira un po\' controvento' : `Ora il bersaglio è a ${r.d} metri`);
+  ready = true;
+}
+
+/* ---------- Pannelli ---------- */
+const faceSvg = list => COLORS.map((c, i) => `<circle r="${61 - i * 6.1}" fill="${c}" stroke="${i === 2 || i === 3 ? '#fff' : '#1b1b1b'}" stroke-width=".6"/>`).join('') +
+  list.filter(s => s.x != null).map(s => `<circle cx="${(s.x * 100).toFixed(1)}" cy="${(-s.y * 100).toFixed(1)}" r="4" fill="#18d06b" stroke="#fff" stroke-width="1.5"/>`).join('');
+const sum = l => l.reduce((a, s) => a + s.pts, 0);
+function drawHud() {
+  $('score').textContent = sum(shots); $('scope').innerHTML = faceSvg(shots.filter(s => s.round === round));
+  $('quiver').innerHTML = Array.from({ length: ARROWS }, (_, i) => `<i class="${i < ARROWS - arrowsUsed ? '' : 'used'}"></i>`).join('');
+  $('quiver').setAttribute('aria-label', `Frecce rimaste: ${ARROWS - arrowsUsed}`);
+}
+function finish() {
+  show('end'); const t = sum(shots), max = ROUNDS.length * ARROWS * 10, old = store.get();
+  $('grade').textContent = t >= max * .87 ? 'Campione!' : t >= max * .67 ? 'Ottima mira' : t >= max * .4 ? 'Buona gara' : 'Riprova, ci prendi la mano';
+  $('total').textContent = t;
+  $('best').textContent = `su ${max} punti. ` + (t > old ? 'Nuovo record!' : `Record: ${old}`);
+  if (t > old) store.set(t);
+  $('card').innerHTML = faceSvg(shots);
+  $('rows').innerHTML = ROUNDS.map((r, i) => `<div><b>${sum(shots.filter(s => s.round === i))}</b>${r.d} m</div>`).join('');
+}
+
+/* ---------- Tiro ---------- */
+let pid = null, lx = 0, ly = 0;
+const view = $('view');
+view.addEventListener('pointerdown', e => {
+  if (pid !== null || mode !== 'play') return;
+  pid = e.pointerId; lx = e.clientX; ly = e.clientY; try { view.setPointerCapture(pid); } catch {}
+  if (ready && !flying) { holding = true; held = 0; power = 0; say(''); tone(90, 170, .7, .05, 'sawtooth'); }
+});
+view.addEventListener('pointermove', e => {
+  if (mode !== 'play' || sensors || (e.pointerType !== 'mouse' && e.pointerId !== pid)) return;
+  const k = 2 * baseTan / zoom / innerHeight * (e.pointerType === 'mouse' ? 1 : 1.3);
+  if (Math.hypot(e.clientX - lx, e.clientY - ly) < 200) {
+    const s = e.pointerType === 'mouse' ? 1 : -1; // col dito si trascina la scena, col mouse si sposta il mirino
+    dragYaw -= (e.clientX - lx) * k * s; dragPitch = Math.max(-1, Math.min(1, dragPitch - (e.clientY - ly) * k * s)); turnTo = null;
+  }
+  lx = e.clientX; ly = e.clientY;
+});
+view.addEventListener('pointerup', e => { if (e.pointerId !== pid) return; pid = null; if (holding) { holding = false; if (power >= MIN_DRAW) shoot(); else say('Tieni premuto più a lungo per tendere l\'arco'); } });
+view.addEventListener('pointercancel', e => { if (e.pointerId === pid) { pid = null; holding = false; } });
+addEventListener('contextmenu', e => e.preventDefault());
+
+function shoot() {
+  const right = new V3(1, 0, 0).applyQuaternion(cam.quaternion), up = new V3(0, 1, 0).applyQuaternion(cam.quaternion);
+  const dir = new V3(aim.x, aim.y, -1).normalize().applyQuaternion(cam.quaternion);
+  const from = cam.position.clone().addScaledVector(up, -.1).addScaledVector(right, .04).addScaledVector(dir, .5);
+  // Il mirino è tarato per la massima tensione: tirando prima, la freccia cade più in basso
+  const goal = cam.position.clone().addScaledVector(dir, dist), t = from.distanceTo(goal) / SPEED;
+  const v = goal.sub(from).divideScalar(t); v.y += .5 * G * t; v.multiplyScalar(.5 + .5 * power);
+  const mesh = makeArrow(); mesh.position.copy(from); scene.add(mesh);
+  // il vento soffia di traverso rispetto alla linea di tiro
+  flying = { mesh, v, t: 0, w: new V3(Math.cos(theta), 0, -Math.sin(theta)).multiplyScalar(wind * 1.1) };
+  ready = false; arrowsUsed++; drawHud();
+  tone(320, 70, .22, .3); buzz(20);
+}
+function land(pts, x, y) {
+  const m = flying.mesh; flying = null; stuck.push(m);
+  shots.push({ round, pts, x, y }); drawHud();
+  $('pop').textContent = pts ? pts : 'Fuori'; $('pop').style.color = pts >= 9 ? '#ffd400' : '#fff'; $('pop').classList.add('on');
+  later(() => $('pop').classList.remove('on'), 1100);
+  if (pts) { tone(170, 45, .16, .5); buzz(pts >= 9 ? [40, 50, 80] : 45); if (pts === 10) { later(() => tone(660, 660, .15, .15), 130); later(() => tone(990, 990, .3, .15), 270); } }
+  if (arrowsUsed < ARROWS) later(() => { ready = true; say(''); }, 700);
+  else later(() => { round++; round < ROUNDS.length ? startRound() : finish(); }, 1900);
+}
+const FWD = new V3(0, 0, -1);
+function fly(dt) {
+  const n = Math.ceil(dt * 240), h = dt / n, a = new V3(), b = new V3();
+  for (let i = 0; i < n && flying; i++) {
+    const f = flying, m = f.mesh;
+    a.copy(m.position); f.v.y -= G * h; f.v.addScaledVector(f.w, h); m.position.addScaledVector(f.v, h); f.t += h;
+    m.quaternion.setFromUnitVectors(FWD, f.v.clone().normalize());
+    b.copy(m.position); target.worldToLocal(a); target.worldToLocal(b);
+    if (a.z > 0 && b.z <= 0) {
+      const p = a.clone().lerp(b, a.z / (a.z - b.z)), x = p.x, y = p.y - CENTER, r = Math.hypot(x, y);
+      if (r < BUTT) {
+        m.position.copy(target.localToWorld(p)).addScaledVector(f.v.clone().normalize(), .09); target.attach(m); m.scale.set(2.2, 2.2, 1); // più grosse, per vederle da lontano
+       
+        m.userData = { q: m.quaternion.clone(), t: 0 };
+        land(r < FACE ? 10 - Math.floor(r / FACE * 10) : 0, x, y); return;
+      }
+    }
+    if (m.position.y <= .02 || f.t > 2.5) { if (f.t > 2.5) m.visible = false; land(0); return; }
+  }
+}
+
+/* ---------- Ciclo ---------- */
+let last = performance.now(); const qy = new THREE.Quaternion(), qw = new THREE.Quaternion(), tmp = new V3();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const real = Math.max(0, now - last) / 1000, dt = Math.min(.05, real); last = now; clock += dt;
+  if (mode === 'home' || mode === 'end') { cam.position.set(0, 1.45, 0); cam.quaternion.setFromEuler(eul.set(-.02 + Math.sin(now / 2600) * .008, Math.sin(now / 3400) * .03, 0, 'YXZ')); }
+  else {
+    cam.position.set(0, EYE, 0);
+    if (sensors) {
+      // filtro adattivo: fermo quando la mano trema, immediato nei movimenti ampi
+      const d = smooth.angleTo(raw); smooth.slerp(raw, 1 - Math.exp(-dt * (10 + d * 700)));
+      if (mode === 'place') yawOff = -yawOf(smooth);
+      cam.quaternion.copy(qy.setFromAxisAngle(UP, yawOff)).multiply(smooth);
+    } else {
+      if (turnTo !== null) { dragYaw += (turnTo - dragYaw) * (1 - Math.exp(-dt * 4)); dragPitch *= Math.exp(-dt * 4); if (Math.abs(turnTo - dragYaw) < .002) turnTo = null; }
+      cam.quaternion.setFromEuler(eul.set(dragPitch, dragYaw, 0, 'YXZ'));
+    }
+  }
+  if (mode === 'play') {
+    if (ROUNDS[round] && ROUNDS[round].moving) { slide = Math.sin(clock * 1.1) * .9; setTarget(dist); }
+    if (holding) { held += real; const p0 = power; power = Math.min(1, held / DRAW_TIME); if (p0 < 1 && power === 1) buzz(12); }
+    else power = Math.max(0, power - dt * 14);
+    const tired = Math.max(0, held - 3) * .0035, sway = holding ? (sensors ? .0008 : .003) + Math.min(.02, tired) : 0;
+    aim.x = Math.sin(clock * 2.3) * sway + Math.sin(clock * 5.1) * sway * .4; aim.y = Math.cos(clock * 1.9) * sway + Math.sin(clock * 6.3) * sway * .4;
+    if (flying) fly(dt);
+  }
+  const zMax = mode === 'play' ? Math.min(2.2, Math.max(1.15, dist / 6)) : 1;
+  const zGoal = holding || flying || (mode === 'play' && !ready && arrowsUsed) ? 1 + (zMax - 1) * (holding ? power : 1) : 1;
+  zoom += (zGoal - zoom) * (1 - Math.exp(-dt * 7));
+  cam.fov = 2 * Math.atan(baseTan / zoom) / rad; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+  if (stream) $('cam').style.transform = `scale(${zoom.toFixed(4)})`;
+
+  for (const a of stuck) { const u = a.userData; if (u.q && u.t < .6) { u.t += dt; a.quaternion.copy(u.q).multiply(qw.setFromAxisAngle(UP, Math.sin(u.t * 70) * .05 * Math.exp(-u.t * 8))); } }
+  const pos = flag.geometry.attributes.position, w = mode === 'play' ? wind : 1.5, lift = Math.min(1, Math.abs(w) / 2.5);
+  for (let i = 0; i < pos.count; i++) { const x = (i % 11) / 10; pos.setZ(i, Math.sin(now / 130 - x * 6) * .035 * x * (.3 + lift)); }
+  pos.needsUpdate = true; flag.rotation.set(0, 0, -(1 - lift) * 1.25); flag.scale.x = 1;
+  if (w < 0) flag.rotation.set(0, Math.PI, -(1 - lift) * 1.25);
+
+  if (mode === 'play') {
+    $('sight').style.transform = `translate(${aim.x * innerHeight / 2 / baseTan * zoom}px,${-aim.y * innerHeight / 2 / baseTan * zoom}px)`;
+    const r = 44 - 24 * power; $('ring').setAttribute('r', r); $('ringBack').setAttribute('r', r); $('ring').setAttribute('stroke', power === 1 ? '#ffd400' : '#fff');
+    // freccia guida quando il bersaglio è fuori dallo schermo
+    tmp.set(0, CENTER, 0); target.localToWorld(tmp); cam.worldToLocal(tmp);
+    const ty = baseTan / zoom, tx = ty * cam.aspect, off = tmp.z > 0 || Math.abs(tmp.x / -tmp.z) > tx || Math.abs(tmp.y / -tmp.z) > ty;
+    $('edge').toggleAttribute('hidden', !off || !!flying);
+    if (off) { const a = Math.atan2(-tmp.y, tmp.x), R = Math.min(innerWidth / 2 - 48, 150); $('edge').style.transform = `translate(${Math.cos(a) * R}px,${Math.sin(a) * R}px) rotate(${a}rad)`; }
+  }
+  renderer.clear(); renderer.render(scene, cam);
+  if (mode === 'play') { bendBow(power); nocked.visible = ready && !flying; renderer.clearDepth(); renderer.render(bowScene, bowCam); }
+}
+goHome(); requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
