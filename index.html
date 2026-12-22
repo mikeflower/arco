@@ -82,7 +82,7 @@ button:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
 
 <section class="panel" id="place" hidden style="justify-content:flex-end">
   <div class="box">
-    <p>Tieni il telefono dritto davanti a te e scegli dove mettere il bersaglio. Serve spazio per girarti sul posto.</p>
+    <p>Tieni il telefono dritto davanti a te e scegli dove mettere il bersaglio. Poi resta fermo sul posto e muovi solo il telefono.</p>
     <button class="go" id="put">Metti qui il bersaglio</button>
   </div>
 </section>
@@ -102,14 +102,14 @@ const $ = id => document.getElementById(id);
 if (!window.THREE) { $('info').textContent = 'Impossibile caricare la grafica 3D. Controlla la connessione e ricarica la pagina.'; throw new Error('three.js missing'); }
 
 /* ---------- Regole del gioco: qui si regola la difficoltà ---------- */
-const ROUNDS = [            // distanza (m), direzione (gradi, + = destra), vento (m/s), bersaglio mobile
-  { d: 6,  turn: 0,   wind: 0 },
-  { d: 9,  turn: 35,  wind: 1 },
-  { d: 12, turn: -30, wind: 2 },
-  { d: 15, turn: 45,  wind: 3 },
-  { d: 10, turn: 0,   wind: 1.5, moving: true },
+const ROUNDS = [            // distanza (m), vento (m/s), bersaglio mobile
+  { d: 12, wind: 0 },
+  { d: 15, wind: 1 },
+  { d: 18, wind: 2 },
+  { d: 22, wind: 3 },
+  { d: 16, wind: 1.5, moving: true },
 ];
-const ARROWS = 3, SPEED = 38, G = 9.81, EYE = 1.5, CENTER = 1.3;
+const ARROWS = 3, SPEED = 50, G = 9.81, EYE = 1.5, CENTER = 1.3;
 const FACE = 0.61, BUTT = 0.68, DRAW_TIME = 0.9, MIN_DRAW = 0.25;
 const CAMERA_FOV = 66;      // campo visivo del lato lungo della fotocamera posteriore
 const COLORS = ['#fff','#fff','#1b1b1b','#1b1b1b','#1ba3e0','#1ba3e0','#e3172b','#e3172b','#ffd400','#ffd400'];
@@ -226,8 +226,33 @@ function onOrient(e) {
   const angle = (screen.orientation && screen.orientation.angle != null ? screen.orientation.angle : window.orientation || 0) * rad;
   eul.set(e.beta * rad, (e.alpha || 0) * rad, -e.gamma * rad, 'YXZ');
   raw.setFromEuler(eul).multiply(qBack).multiply(qs.setFromAxisAngle(zAxis, -angle));
+  samples.push({ t: performance.now(), q: raw.clone() }); if (samples.length > 60) samples.shift();
   if (!hasRaw) smooth.copy(raw);
   hasRaw = true;
+}
+// Media degli ultimi 120 ms: toglie il tremolio dei sensori e segue il ritardo naturale del video
+const samples = [], avg = new THREE.Quaternion();
+function steady(now, dt) {
+  while (samples.length > 1 && now - samples[0].t > 120) samples.shift();
+  if (samples.length) {
+    avg.set(0, 0, 0, 0);
+    for (const { q } of samples) { const s = q.dot(raw) < 0 ? -1 : 1; avg.x += q.x * s; avg.y += q.y * s; avg.z += q.z * s; avg.w += q.w * s; }
+    avg.normalize();
+    smooth.slerp(avg, 1 - Math.exp(-dt * (8 + smooth.angleTo(avg) * 2500)));
+  }
+}
+// Se il telefono è fermo, ogni rotazione residua è deriva del giroscopio: la si annulla. Mai mentre si mira.
+const yaws = [];
+let lastYaw = null, stillFrom = Infinity;
+function cancelDrift(now) {
+  let y = yawOf(smooth);
+  if (lastYaw !== null) y = lastYaw + Math.atan2(Math.sin(y - lastYaw), Math.cos(y - lastYaw));
+  yaws.push({ t: now, y });
+  const v = yaws.map(k => k.y), still = !holding && now - yaws[0].t > 700 && Math.max(...v) - Math.min(...v) < .3 * rad;
+  if (!still) stillFrom = Infinity; else if (stillFrom === Infinity) stillFrom = now;
+  // si corregge con 800 ms di ritardo, così l'inizio e la fine di un movimento vero non vengono scambiati per deriva
+  while (now - yaws[0].t > 800) { const o = yaws.shift(); if (still && o.t >= stillFrom) yawOff -= yaws[0].y - o.y; }
+  lastYaw = y;
 }
 const yawOf = q => { const f = new V3(0, 0, -1).applyQuaternion(q); return Math.atan2(-f.x, -f.z); };
 let perms = null;
@@ -236,7 +261,7 @@ if (window.claude && claude.use) claude.use('permissions').then(p => { perms = p
 async function startSensors() {
   // Le due richieste partono insieme, dentro il tocco: iOS lo pretende. Se negate, semplicemente non arrivano eventi.
   await Promise.all([window.DeviceMotionEvent, window.DeviceOrientationEvent].map(async E => { try { if (E && E.requestPermission) await E.requestPermission(); } catch {} }));
-  hasRaw = false;
+  hasRaw = false; samples.length = yaws.length = 0; lastYaw = null;
   addEventListener('deviceorientation', onOrient);
   for (let i = 0; i < 25 && !hasRaw; i++) await new Promise(r => setTimeout(r, 100));
   if (!hasRaw) removeEventListener('deviceorientation', onOrient);
@@ -290,10 +315,10 @@ $('start').onclick = async () => {
   } finally { $('start').disabled = false; }
 };
 $('startDrag').onclick = () => { audio(); stopDevices(); resize(); dragYaw = dragPitch = 0; newGame(); };
-$('put').onclick = () => { audio(); yawOff = -yawOf(raw); newGame(); };
+$('put').onclick = () => { audio(); yawOff = -yawOf(smooth); newGame(); };
 $('again').onclick = () => { audio(); if (sensors) { show('place'); placeAt(ROUNDS[0]); } else { dragYaw = 0; newGame(); } };
 $('quit').onclick = $('toHome').onclick = goHome;
-$('recenter').onclick = () => { yawOff = theta - yawOf(raw); };
+$('recenter').onclick = () => { yawOff = theta - yawOf(smooth); };
 
 function show(m) {
   mode = m; timers.forEach(clearTimeout); timers = []; ready = holding = false; power = 0;
@@ -304,9 +329,9 @@ function show(m) {
 }
 function clearArrows() { stuck.forEach(a => a.parent && a.parent.remove(a)); stuck = []; }
 function placeAt(r) {
-  clearArrows(); theta = -r.turn * rad; slide = 0; setTarget(r.d);
+  clearArrows(); theta = 0; slide = 0; distGoal = r.d; setTarget(r.d);
 }
-let dist = 6;
+let dist = 12, distGoal = 12;
 function setTarget(d) { dist = d; target.rotation.y = theta; target.position.set(-Math.sin(theta) * d + Math.cos(theta) * slide, 0, -Math.cos(theta) * d - Math.sin(theta) * slide); }
 function goHome() {
   stopDevices(); resize(); show('home'); theta = 0; slide = 0; clearArrows(); setTarget(3.6);
@@ -314,15 +339,16 @@ function goHome() {
 }
 function newGame() { show('play'); round = 0; shots = []; startRound(); }
 function startRound() {
-  const r = ROUNDS[round]; arrowsUsed = 0; placeAt(r); clock = 0;
+  const r = ROUNDS[round]; arrowsUsed = 0; clock = 0;
+  if (round === 0) placeAt(r); else { clearArrows(); distGoal = r.d; } // resta dov'è e si sposta solo in profondità
   wind = r.wind * (Math.random() < .5 ? -1 : 1); if (!sensors) turnTo = theta;
   $('round').textContent = `Volée ${round + 1} di ${ROUNDS.length}, ${r.d} m`;
   $('windTxt').textContent = wind ? `${Math.abs(wind).toLocaleString('it')} m/s` : 'Niente vento';
   $('wind').firstElementChild.style.cssText = wind ? `transform:rotate(${wind < 0 ? 180 : 0}deg)` : 'display:none';
   drawHud();
   say(round === 0 ? (sensors ? 'Punta il bersaglio col telefono, tieni premuto, poi rilascia' : 'Tieni premuto e trascina per mirare, poi rilascia')
-    : r.moving ? 'Ultima volée: il bersaglio si muove!' : round === 1 ? 'Il vento sposta la freccia: mira un po\' controvento' : `Ora il bersaglio è a ${r.d} metri`);
-  ready = true;
+    : r.moving ? 'Ultima volée: il bersaglio si muove!' : round === 1 ? 'Il vento sposta la freccia: mira un po\' controvento' : `Il bersaglio si allontana: ora è a ${r.d} metri`);
+  if (round === 0) ready = true; else later(() => { ready = true; }, 1300);
 }
 
 /* ---------- Pannelli ---------- */
@@ -374,7 +400,7 @@ function shoot() {
   const v = goal.sub(from).divideScalar(t); v.y += .5 * G * t; v.multiplyScalar(.5 + .5 * power);
   const mesh = makeArrow(); mesh.position.copy(from); scene.add(mesh);
   // il vento soffia di traverso rispetto alla linea di tiro
-  flying = { mesh, v, t: 0, w: new V3(Math.cos(theta), 0, -Math.sin(theta)).multiplyScalar(wind * 1.1) };
+  flying = { mesh, v, t: 0, w: new V3(Math.cos(theta), 0, -Math.sin(theta)).multiplyScalar(wind) };
   ready = false; arrowsUsed++; drawHud();
   tone(320, 70, .22, .3); buzz(20);
 }
@@ -417,9 +443,8 @@ function frame(now) {
   else {
     cam.position.set(0, EYE, 0);
     if (sensors) {
-      // filtro adattivo: fermo quando la mano trema, immediato nei movimenti ampi
-      const d = smooth.angleTo(raw); smooth.slerp(raw, 1 - Math.exp(-dt * (10 + d * 700)));
-      if (mode === 'place') yawOff = -yawOf(smooth);
+      steady(performance.now(), dt);
+      if (mode === 'place') yawOff = -yawOf(smooth); else cancelDrift(performance.now());
       cam.quaternion.copy(qy.setFromAxisAngle(UP, yawOff)).multiply(smooth);
     } else {
       if (turnTo !== null) { dragYaw += (turnTo - dragYaw) * (1 - Math.exp(-dt * 4)); dragPitch *= Math.exp(-dt * 4); if (Math.abs(turnTo - dragYaw) < .002) turnTo = null; }
@@ -427,6 +452,7 @@ function frame(now) {
     }
   }
   if (mode === 'play') {
+    if (dist !== distGoal) { const step = dt * 6; dist = Math.abs(distGoal - dist) <= step ? distGoal : dist + Math.sign(distGoal - dist) * step; setTarget(dist); }
     if (ROUNDS[round] && ROUNDS[round].moving) { slide = Math.sin(clock * 1.1) * .9; setTarget(dist); }
     if (holding) { held += real; const p0 = power; power = Math.min(1, held / DRAW_TIME); if (p0 < 1 && power === 1) buzz(12); }
     else power = Math.max(0, power - dt * 14);
@@ -434,7 +460,7 @@ function frame(now) {
     aim.x = Math.sin(clock * 2.3) * sway + Math.sin(clock * 5.1) * sway * .4; aim.y = Math.cos(clock * 1.9) * sway + Math.sin(clock * 6.3) * sway * .4;
     if (flying) fly(dt);
   }
-  const zMax = mode === 'play' ? Math.min(2.2, Math.max(1.15, dist / 6)) : 1;
+  const zMax = mode === 'play' ? Math.min(1.8, dist / 9) : 1;
   const zGoal = holding || flying || (mode === 'play' && !ready && arrowsUsed) ? 1 + (zMax - 1) * (holding ? power : 1) : 1;
   zoom += (zGoal - zoom) * (1 - Math.exp(-dt * 7));
   cam.fov = 2 * Math.atan(baseTan / zoom) / rad; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
